@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -17,14 +18,31 @@ namespace HonorMagicBookRemapper
         private static Mutex singleInstance;
 
         [STAThread]
-        private static void Main()
+        private static int Main(string[] args)
         {
+            if (args.Length > 0)
+            {
+                if (args.Length == 2 && args[0] == "--apply-battery")
+                {
+                    try
+                    {
+                        BatteryChargeController.ApplyMode(args[1]);
+                        return 0;
+                    }
+                    catch
+                    {
+                        return 3;
+                    }
+                }
+                return 2;
+            }
+
             bool createdNew;
             singleInstance = new Mutex(true, "HonorMagicBookRemapper.SingleInstance", out createdNew);
             if (!createdNew)
             {
                 MessageBox.Show("HONOR MagicBook Remapper is already running.", "HONOR Remapper");
-                return;
+                return 1;
             }
 
             Application.EnableVisualStyles();
@@ -32,6 +50,7 @@ namespace HonorMagicBookRemapper
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             Application.Run(new TrayContext());
             GC.KeepAlive(singleInstance);
+            return 0;
         }
     }
 
@@ -48,6 +67,8 @@ namespace HonorMagicBookRemapper
         internal string HonorKeyProgram = "";
         internal string NotificationKeyProgram = "";
         internal string PrintKeyProgram = "";
+        internal string BatteryMode = "Unchanged";
+        internal string HapticIntensity = "Unchanged";
 
         private readonly string path;
 
@@ -95,6 +116,8 @@ namespace HonorMagicBookRemapper
                     else if (key == "HonorKeyProgram") settings.HonorKeyProgram = value;
                     else if (key == "NotificationKeyProgram") settings.NotificationKeyProgram = value;
                     else if (key == "PrintKeyProgram") settings.PrintKeyProgram = value;
+                    else if (key == "BatteryMode") settings.BatteryMode = value;
+                    else if (key == "HapticIntensity") settings.HapticIntensity = value;
                 }
             }
             catch { }
@@ -119,7 +142,9 @@ namespace HonorMagicBookRemapper
                     "PrintKeyCustom=" + PrintKeyCustom,
                     "HonorKeyProgram=" + HonorKeyProgram,
                     "NotificationKeyProgram=" + NotificationKeyProgram,
-                    "PrintKeyProgram=" + PrintKeyProgram
+                    "PrintKeyProgram=" + PrintKeyProgram,
+                    "BatteryMode=" + BatteryMode,
+                    "HapticIntensity=" + HapticIntensity
                 });
             }
             catch (Exception exception)
@@ -154,6 +179,9 @@ namespace HonorMagicBookRemapper
         private readonly ComboBox printKey;
         private readonly ComboBox leftEdge;
         private readonly ComboBox rightEdge;
+        private readonly ComboBox batteryMode;
+        private readonly ComboBox hapticIntensity;
+        private readonly Label deviceControlStatus;
         private readonly Button honorConfigure;
         private readonly Button notificationConfigure;
         private readonly Button printConfigure;
@@ -175,7 +203,7 @@ namespace HonorMagicBookRemapper
             printProgram = settings.PrintKeyProgram;
             Text = "HONOR Remapper Settings";
             Icon = icon;
-            ClientSize = new Size(650, 330);
+            ClientSize = new Size(650, 465);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterScreen;
             MaximizeBox = false;
@@ -209,16 +237,36 @@ namespace HonorMagicBookRemapper
             leftEdge = AddChoiceRow("Left edge", 192, sliderChoices, settings.LeftEdgeAction);
             rightEdge = AddChoiceRow("Right edge", 227, sliderChoices, settings.RightEdgeAction);
 
+            Label deviceHeading = new Label();
+            deviceHeading.Text = "Device controls (HONOR firmware and touchpad HID)";
+            deviceHeading.Font = new Font(Font, FontStyle.Bold);
+            deviceHeading.SetBounds(18, 267, 610, 24);
+            Controls.Add(deviceHeading);
+
+            batteryMode = AddChoiceRow("Battery charge limit", 299, CreateBatteryChoices(), settings.BatteryMode);
+            Button applyBattery = AddApplyButton(299, ApplyBatteryMode);
+            applyBattery.Text = "Apply";
+
+            hapticIntensity = AddChoiceRow("Touchpad vibration", 334, CreateHapticChoices(), settings.HapticIntensity);
+            Button applyHaptic = AddApplyButton(334, ApplyHapticIntensity);
+            applyHaptic.Text = "Apply";
+
+            deviceControlStatus = new Label();
+            deviceControlStatus.Text = "Changes are sent only when an Apply button is pressed.";
+            deviceControlStatus.AutoEllipsis = true;
+            deviceControlStatus.SetBounds(18, 371, 610, 28);
+            Controls.Add(deviceControlStatus);
+
             Button save = new Button();
             save.Text = "Save";
-            save.SetBounds(454, 280, 82, 30);
+            save.SetBounds(454, 416, 82, 30);
             save.Click += SaveClicked;
             Controls.Add(save);
             AcceptButton = save;
 
             Button cancel = new Button();
             cancel.Text = "Cancel";
-            cancel.SetBounds(546, 280, 82, 30);
+            cancel.SetBounds(546, 416, 82, 30);
             cancel.DialogResult = DialogResult.Cancel;
             Controls.Add(cancel);
             CancelButton = cancel;
@@ -248,6 +296,59 @@ namespace HonorMagicBookRemapper
             button.Click += handler;
             Controls.Add(button);
             return button;
+        }
+
+        private Button AddApplyButton(int y, EventHandler handler)
+        {
+            Button button = new Button();
+            button.SetBounds(515, y - 1, 113, 29);
+            button.Click += handler;
+            Controls.Add(button);
+            return button;
+        }
+
+        private void ApplyBatteryMode(object sender, EventArgs eventArgs)
+        {
+            string mode = SelectedKey(batteryMode);
+            if (mode == "Unchanged")
+            {
+                SetDeviceControlStatus("Choose a battery mode first.", true);
+                return;
+            }
+
+            try
+            {
+                SetDeviceControlStatus(BatteryChargeController.ApplyModeWithElevation(mode), false);
+            }
+            catch (Exception exception)
+            {
+                SetDeviceControlStatus("Battery limit failed: " + exception.Message, true);
+            }
+        }
+
+        private void ApplyHapticIntensity(object sender, EventArgs eventArgs)
+        {
+            string intensity = SelectedKey(hapticIntensity);
+            if (intensity == "Unchanged")
+            {
+                SetDeviceControlStatus("Choose a vibration level first.", true);
+                return;
+            }
+
+            try
+            {
+                SetDeviceControlStatus(TouchpadControl.ApplyHapticIntensity(intensity), false);
+            }
+            catch (Exception exception)
+            {
+                SetDeviceControlStatus("Touchpad vibration failed: " + exception.Message, true);
+            }
+        }
+
+        private void SetDeviceControlStatus(string message, bool error)
+        {
+            deviceControlStatus.ForeColor = error ? Color.Firebrick : SystemColors.ControlText;
+            deviceControlStatus.Text = message;
         }
 
         private void UpdateConfigureButtons()
@@ -334,6 +435,8 @@ namespace HonorMagicBookRemapper
             settings.HonorKeyProgram = honorProgram;
             settings.NotificationKeyProgram = notificationProgram;
             settings.PrintKeyProgram = printProgram;
+            settings.BatteryMode = SelectedKey(batteryMode);
+            settings.HapticIntensity = SelectedKey(hapticIntensity);
             settings.Save();
             DialogResult = DialogResult.OK;
             Close();
@@ -365,6 +468,29 @@ namespace HonorMagicBookRemapper
                 new Choice("Zoom", "Zoom (Ctrl + / Ctrl -)"),
                 new Choice("Page", "Page Up / Page Down"),
                 new Choice("Disabled", "Disabled")
+            };
+        }
+
+        private static Choice[] CreateBatteryChoices()
+        {
+            return new[]
+            {
+                new Choice("Unchanged", "Do not change the current firmware setting"),
+                new Choice("Home", "Home: charge between 40% and 70%"),
+                new Choice("Office", "Office: charge between 70% and 90%"),
+                new Choice("Travel", "Travel: charge between 95% and 100%"),
+                new Choice("Disabled", "Disabled: normal charging to 100%")
+            };
+        }
+
+        private static Choice[] CreateHapticChoices()
+        {
+            return new[]
+            {
+                new Choice("Unchanged", "Do not change the current vibration level"),
+                new Choice("Low", "Low vibration"),
+                new Choice("Middle", "Medium vibration"),
+                new Choice("High", "High vibration")
             };
         }
     }
@@ -700,6 +826,234 @@ namespace HonorMagicBookRemapper
         }
     }
 
+    internal static class BatteryChargeController
+    {
+        private const string TargetInstance = @"ACPI\PNP0C14\HWMI_0";
+
+        internal static string ApplyModeWithElevation(string mode)
+        {
+            try
+            {
+                return ApplyMode(mode);
+            }
+            catch (Exception exception)
+            {
+                if (!IsAccessDenied(exception)) throw;
+            }
+
+            ProcessStartInfo startInfo = new ProcessStartInfo();
+            startInfo.FileName = Application.ExecutablePath;
+            startInfo.Arguments = "--apply-battery " + mode;
+            startInfo.UseShellExecute = true;
+            startInfo.Verb = "runas";
+            try
+            {
+                using (Process process = Process.Start(startInfo))
+                {
+                    if (process == null) throw new InvalidOperationException("Could not start the elevated battery command.");
+                    process.WaitForExit();
+                    if (process.ExitCode != 0)
+                        throw new InvalidOperationException("Elevated battery command failed (exit code " +
+                            process.ExitCode.ToString(CultureInfo.InvariantCulture) + ").");
+                }
+            }
+            catch (Win32Exception exception)
+            {
+                if (exception.NativeErrorCode == 1223)
+                    throw new InvalidOperationException("Administrator approval was cancelled.");
+                throw;
+            }
+            return DescribeMode(mode);
+        }
+
+        internal static string ApplyMode(string mode)
+        {
+            byte start;
+            byte end;
+            if (mode == "Home") { start = 40; end = 70; }
+            else if (mode == "Office") { start = 70; end = 90; }
+            else if (mode == "Travel") { start = 95; end = 100; }
+            else if (mode == "Disabled") { start = 0; end = 100; }
+            else throw new ArgumentException("Unknown battery mode.", "mode");
+
+            // The firmware command is logically 0xEESS1003. OemWMIfun expects the
+            // uint64 command copied into a fixed 64-byte VT_UI1 SAFEARRAY, hence
+            // the little-endian byte order below.
+            byte[] input = new byte[64];
+            input[0] = 0x03;
+            input[1] = 0x10;
+            input[2] = start;
+            input[3] = end;
+
+            ManagementScope scope = new ManagementScope(@"\\.\root\wmi");
+            scope.Connect();
+            bool found = false;
+            using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
+                scope, new ObjectQuery("SELECT * FROM OemWMIMethod")))
+            using (ManagementObjectCollection objects = searcher.Get())
+            {
+                foreach (ManagementObject target in objects)
+                {
+                    using (target)
+                    {
+                        string instanceName = Convert.ToString(target["InstanceName"], CultureInfo.InvariantCulture);
+                        if (!string.Equals(instanceName, TargetInstance, StringComparison.OrdinalIgnoreCase)) continue;
+                        found = true;
+                        using (ManagementBaseObject parameters = target.GetMethodParameters("OemWMIfun"))
+                        {
+                            parameters["u8Input"] = input;
+                            using (ManagementBaseObject result = target.InvokeMethod("OemWMIfun", parameters, null))
+                            {
+                                // The method has no documented return code. A successful WMI
+                                // invocation is the same success criterion used here.
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if (!found) throw new InvalidOperationException("HONOR OemWMIMethod instance was not found.");
+            return DescribeMode(mode);
+        }
+
+        private static string DescribeMode(string mode)
+        {
+            if (mode == "Home") return "Home mode applied (40-70%).";
+            if (mode == "Office") return "Office mode applied (70-90%).";
+            if (mode == "Travel") return "Travel mode applied (95-100%).";
+            if (mode == "Disabled") return "Battery charge limit disabled (0-100%).";
+            throw new ArgumentException("Unknown battery mode.", "mode");
+        }
+
+        private static bool IsAccessDenied(Exception exception)
+        {
+            for (Exception current = exception; current != null; current = current.InnerException)
+            {
+                ManagementException management = current as ManagementException;
+                if (management != null && management.ErrorCode == ManagementStatus.AccessDenied) return true;
+                if (current is UnauthorizedAccessException) return true;
+                COMException com = current as COMException;
+                if (com != null && com.ErrorCode == unchecked((int)0x80041003)) return true;
+            }
+            return false;
+        }
+    }
+
+    internal static class TouchpadControl
+    {
+        private const uint GenericRead = 0x80000000;
+        private const uint GenericWrite = 0x40000000;
+        private const uint FileShareRead = 0x00000001;
+        private const uint FileShareWrite = 0x00000002;
+        private const uint OpenExisting = 3;
+        private static readonly IntPtr InvalidHandleValue = new IntPtr(-1);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HidpCaps
+        {
+            internal ushort Usage;
+            internal ushort UsagePage;
+            internal ushort InputReportByteLength;
+            internal ushort OutputReportByteLength;
+            internal ushort FeatureReportByteLength;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 17)]
+            internal ushort[] Reserved;
+            internal ushort NumberLinkCollectionNodes;
+            internal ushort NumberInputButtonCaps;
+            internal ushort NumberInputValueCaps;
+            internal ushort NumberInputDataIndices;
+            internal ushort NumberOutputButtonCaps;
+            internal ushort NumberOutputValueCaps;
+            internal ushort NumberOutputDataIndices;
+            internal ushort NumberFeatureButtonCaps;
+            internal ushort NumberFeatureValueCaps;
+            internal ushort NumberFeatureDataIndices;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateFile(
+            string fileName, uint desiredAccess, uint shareMode, IntPtr securityAttributes,
+            uint creationDisposition, uint flags, IntPtr templateFile);
+
+        [DllImport("kernel32.dll")]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        [DllImport("hid.dll", SetLastError = true)]
+        private static extern bool HidD_GetPreparsedData(IntPtr device, out IntPtr preparsedData);
+
+        [DllImport("hid.dll")]
+        private static extern bool HidD_FreePreparsedData(IntPtr preparsedData);
+
+        [DllImport("hid.dll")]
+        private static extern int HidP_GetCaps(IntPtr preparsedData, ref HidpCaps capabilities);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool WriteFile(
+            IntPtr file, byte[] buffer, uint bytesToWrite, out uint bytesWritten, IntPtr overlapped);
+
+        internal static string ApplyHapticIntensity(string intensity)
+        {
+            byte level;
+            if (intensity == "Low") level = 0;
+            else if (intensity == "Middle") level = 1;
+            else if (intensity == "High") level = 2;
+            else throw new ArgumentException("Unknown vibration level.", "intensity");
+
+            string path = TouchpadReader.FindTouchpadPath();
+            if (path == null) throw new InvalidOperationException("TOPS0102 COL05 was not found.");
+            IntPtr handle = CreateFile(path, GenericWrite,
+                FileShareRead | FileShareWrite, IntPtr.Zero, OpenExisting, 0, IntPtr.Zero);
+            if (handle == InvalidHandleValue)
+                throw new InvalidOperationException("Could not open touchpad HID (Win32 " +
+                    Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture) + ").");
+
+            try
+            {
+                int reportLength = GetOutputReportLength(handle);
+                if (reportLength < 3 || reportLength > 4096)
+                    throw new InvalidOperationException("Unexpected HID output report length: " + reportLength + ".");
+
+                byte[] report = new byte[reportLength];
+                report[0] = 0x0E;
+                report[1] = 0x02;
+                report[2] = level;
+                uint bytesWritten;
+                if (!WriteFile(handle, report, (uint)report.Length, out bytesWritten, IntPtr.Zero))
+                    throw new InvalidOperationException("Touchpad HID write failed (Win32 " +
+                        Marshal.GetLastWin32Error().ToString(CultureInfo.InvariantCulture) + ").");
+                if (bytesWritten != report.Length)
+                    throw new InvalidOperationException("Incomplete touchpad HID write: " + bytesWritten +
+                        " of " + report.Length + " bytes.");
+            }
+            finally
+            {
+                CloseHandle(handle);
+            }
+
+            return "Touchpad vibration set to " + intensity.ToLowerInvariant() + ".";
+        }
+
+        private static int GetOutputReportLength(IntPtr handle)
+        {
+            IntPtr preparsedData;
+            if (!HidD_GetPreparsedData(handle, out preparsedData))
+                throw new InvalidOperationException("Could not read the HID descriptor.");
+            try
+            {
+                HidpCaps capabilities = new HidpCaps();
+                capabilities.Reserved = new ushort[17];
+                int status = HidP_GetCaps(preparsedData, ref capabilities);
+                if (status < 0) throw new InvalidOperationException("HidP_GetCaps failed.");
+                return capabilities.OutputReportByteLength;
+            }
+            finally
+            {
+                HidD_FreePreparsedData(preparsedData);
+            }
+        }
+    }
+
     internal sealed class TouchpadReader
     {
         private const uint DigcfPresent = 0x00000002;
@@ -831,7 +1185,7 @@ namespace HonorMagicBookRemapper
             if (handler != null) handler(state);
         }
 
-        private static string FindTouchpadPath()
+        internal static string FindTouchpadPath()
         {
             Guid hidGuid;
             HidD_GetHidGuid(out hidGuid);

@@ -25,6 +25,9 @@ below. But you can still try the application and send feedback or create issues 
   program or shortcut.
 - Stores portable settings next to the executable in `settings.ini`.
 - Uses event-driven WMI and a blocking HID read instead of continuous polling.
+- Can apply the four documented HONOR battery protection presets directly through the
+  firmware WMI interface.
+- Can set the touchpad haptic motor to low, medium, or high directly through HID.
 - Has no network access, telemetry, updater, registry changes, or automatic startup entry.
 
 ## Default mappings
@@ -45,7 +48,8 @@ an excessive number of actions.
 
 1. Download `HonorMagicBookRemapper.exe` from the latest release, or download the release
    ZIP and extract it to a writable folder.
-2. Run the executable. No administrator rights are normally required.
+2. Run the executable. The tray application and all remapping work without administrator
+   rights. Applying a battery firmware preset requests one-time UAC approval.
 3. Find the green **H** icon in the notification area.
 4. Right-click the icon to pause/resume remapping, open **Settings**, inspect status, or
    exit.
@@ -74,8 +78,25 @@ Each touchpad edge can independently control:
 - zoom (`Ctrl` + plus/minus);
 - Page Up/Page Down.
 
-Settings are applied immediately after pressing **Save**. Existing settings are preserved
-when replacing the executable with a newer version.
+The **Device controls** section also provides explicit **Apply** buttons for:
+
+- battery protection: Home (40-70%), Office (70-90%), Travel (95-100%), or Disabled;
+- touchpad vibration: Low, Medium, or High.
+
+Battery settings are written to the embedded controller and normally remain active after
+the application exits or Windows is reinstalled. The application never writes a battery
+setting merely by opening Settings or starting the program. If the firmware denies a
+normal-user WMI write, the application launches the same executable with the validated
+`--apply-battery` command through standard UAC. That elevated process performs one WMI
+call and exits; the resident tray process remains non-elevated.
+
+The vibration setting is sent as a nine-byte vendor HID output report to `TOPS0102 COL05`. It does
+not require HONOR PC Manager or a background service.
+
+The key and edge mappings are applied after **Save**. Firmware and HID device controls are
+applied only by their adjacent **Apply** buttons; **Save** only remembers the last selected
+choices. Existing settings are preserved when replacing the executable with a newer
+version.
 
 ## Brightness and the Windows system OSD
 
@@ -125,6 +146,13 @@ Left up:      0E 03 01
 Left down:    0E 03 02
 Right up:     0E 04 01
 Right down:   0E 04 02
+Haptic level: 0E 02 00/01/02 (9-byte output report: low/medium/high)
+
+Battery WMI:  OemWMIMethod / ACPI\PNP0C14\HWMI_0 / OemWMIfun
+Home:         03 10 28 46 (first four bytes of a 64-byte input)
+Office:       03 10 46 5A
+Travel:       03 10 5F 64
+Disabled:     03 10 00 64
 ```
 
 ## Building locally

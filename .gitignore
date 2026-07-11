@@ -6,3 +6,4 @@ obj/
 settings.ini
 *.log
 *.log.old
+.important/
