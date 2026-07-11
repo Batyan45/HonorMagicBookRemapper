@@ -1,0 +1,83 @@
+name: Build and release
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build portable executable
+    runs-on: windows-2022
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build Release configuration
+        shell: pwsh
+        run: |
+          $msbuild = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\MSBuild.exe'
+          if (-not (Test-Path -LiteralPath $msbuild)) {
+            throw "Framework MSBuild was not found at $msbuild"
+          }
+          & $msbuild .\HonorMagicBookRemapper.csproj /t:Rebuild /p:Configuration=Release /p:Platform=AnyCPU
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage portable package
+        shell: pwsh
+        run: |
+          $stage = 'artifacts\HonorMagicBookRemapper'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -LiteralPath 'bin\Release\HonorMagicBookRemapper.exe' -Destination $stage
+          Copy-Item -LiteralPath 'README.md' -Destination $stage
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HonorMagicBookRemapper-win-x64
+          path: artifacts/HonorMagicBookRemapper
+          if-no-files-found: error
+
+  release:
+    name: Publish tagged release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-2022
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download built artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: HonorMagicBookRemapper-win-x64
+          path: package
+
+      - name: Create release files
+        id: files
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $zip = "HonorMagicBookRemapper-$tag-win-x64.zip"
+          Compress-Archive -Path 'package\*' -DestinationPath $zip -CompressionLevel Optimal
+          Copy-Item -LiteralPath 'package\HonorMagicBookRemapper.exe' -Destination '.\HonorMagicBookRemapper.exe'
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $files = @('.\HonorMagicBookRemapper.exe', '.\${{ steps.files.outputs.zip }}')
+          gh release view $tag --repo '${{ github.repository }}' *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $files --clobber --repo '${{ github.repository }}'
+          }
+          else {
+            gh release create $tag $files --generate-notes --title $tag --repo '${{ github.repository }}'
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
