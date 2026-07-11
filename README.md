@@ -30,6 +30,10 @@ below. But you can still try the application and send feedback or create issues 
 - Can apply the four documented HONOR battery protection presets directly through the
   firmware WMI interface.
 - Can set the touchpad haptic motor to low, medium, or high directly through HID.
+- Can set the keyboard backlight to off, low, or high and optionally restore the saved
+  level whenever the tray application starts.
+- Provides on-demand, read-only firmware diagnostics for battery thresholds, keyboard
+  backlight state, CPU/battery temperatures, and both fan speeds.
 - Has no network access, telemetry, updater, registry changes, or automatic startup entry.
 
 ## Default mappings
@@ -51,7 +55,7 @@ an excessive number of actions.
 1. Download `HonorMagicBookRemapper.exe` from the latest release, or download the release
    ZIP and extract it to a writable folder.
 2. Run the executable. The tray application and all remapping work without administrator
-   rights. Applying a battery firmware preset requests one-time UAC approval.
+   rights. Firmware reads and writes request one-time UAC approval when needed.
 3. Find the green **H** icon in the notification area.
 4. Right-click the icon to pause/resume remapping, open **Settings**, inspect status, or
    exit.
@@ -83,22 +87,36 @@ Each touchpad edge can independently control:
 The **Device controls** section also provides explicit **Apply** buttons for:
 
 - battery protection: Home (40-70%), Office (70-90%), Travel (95-100%), or Disabled;
-- touchpad vibration: Low, Medium, or High.
+- touchpad vibration: Low, Medium, or High;
+- keyboard backlight: Off, Low, or High.
+
+Opening Settings performs an on-demand firmware read after UAC approval. The battery
+selector is updated to the thresholds actually returned by the embedded controller.
+The touchpad vendor collection has no readable feature report, so the vibration selector
+shows the last level successfully applied by this application; on a clean configuration
+it explicitly reports that the current level is unavailable.
 
 Battery settings are written to the embedded controller and normally remain active after
 the application exits or Windows is reinstalled. The application never writes a battery
 setting merely by opening Settings or starting the program. If the firmware denies a
 normal-user WMI write, the application launches the same executable with the validated
 `--apply-battery` command through standard UAC. That elevated process performs one WMI
-call and exits; the resident tray process remains non-elevated.
+call, verifies the firmware response code, and exits; the resident tray process remains
+non-elevated. Firmware access is additionally restricted to the tested
+`HONOR MRB-XXX / C233` model and the exact `HWMI_0` instance.
 
 The vibration setting is sent as a nine-byte vendor HID output report to `TOPS0102 COL05`. It does
 not require HONOR PC Manager or a background service.
 
+When a keyboard backlight level is selected and saved, the application reapplies that
+level on every launch because the firmware resets it after a reboot. The short helper
+process may display a UAC prompt at startup; it exits immediately after the validated WMI
+command. Selecting **Not managed at application startup** disables this behavior.
+
 The key and edge mappings are applied after **Save**. Firmware and HID device controls are
-applied only by their adjacent **Apply** buttons; **Save** only remembers the last selected
-choices. Existing settings are preserved when replacing the executable with a newer
-version.
+applied only by their adjacent **Apply** buttons. **Save** also remembers the keyboard
+backlight level used for startup restoration. Existing settings are preserved when
+replacing the executable with a newer version.
 
 ## Brightness and the Windows system OSD
 
@@ -126,6 +144,24 @@ References:
 - [Microsoft: `SendInput`](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput)
 
 ## Diagnostics
+
+The Settings window has an on-demand **Refresh** action. It performs no continuous sensor
+polling and starts one elevated read-only helper only when requested. On the tested C233
+BIOS the diagnostic commands report CPU and battery temperature, two fan RPM values,
+the active battery thresholds, and keyboard backlight mode. Zero RPM is a valid result
+when a fan is stopped.
+
+The application intentionally does not provide direct fan control. The retained official
+HONOR hardware SDK exposes fan-speed and temperature getters but no corresponding fan
+setter, and guessing an embedded-controller write command would be unsafe. Firmware
+performance modes may still alter the fan policy indirectly.
+
+The official `C233HONORSP3` package contains a dedicated Performance Center component, so
+the MagicBook Art 14 C233 does support an OEM performance mode even though this keyboard
+has no marked Fn+P shortcut. That component installs a demand-start `Root\HNOs2Ec`
+kernel driver and uses model-specific fan/power configuration. The lightweight remapper
+does not install or reuse that driver. A lone, undocumented WMI "power unlock" write is
+not treated as a complete or safe replacement for the OEM power and fan policy.
 
 The tray status reports whether the OEM WMI listener and touchpad reader are connected.
 The rotating log file records startup/shutdown, connection state, recognized WMI events,
@@ -155,6 +191,12 @@ Home:         03 10 28 46 (first four bytes of a 64-byte input)
 Office:       03 10 46 5A
 Travel:       03 10 5F 64
 Disabled:     03 10 00 64
+Read limits:  03 11 00 00 -> response bytes 1/2 are start/end percentages
+
+Keyboard read:       06 13 00 00
+Keyboard set level:  06 14 02/03/04 (off/low/high)
+Fan speed read:      02 08 00/01 (two fans; RPM in response bytes 1/2)
+Temperature read:    02 02 00/0E (CPU/battery zones)
 ```
 
 ## Building locally

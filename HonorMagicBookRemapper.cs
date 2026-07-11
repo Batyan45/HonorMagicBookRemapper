@@ -34,6 +34,49 @@ namespace HonorMagicBookRemapper
                         return 3;
                     }
                 }
+                if (args.Length == 2 && args[0] == "--apply-keyboard-backlight")
+                {
+                    try
+                    {
+                        KeyboardBacklightController.ApplyLevel(args[1]);
+                        return 0;
+                    }
+                    catch
+                    {
+                        return 3;
+                    }
+                }
+                if (args.Length == 2 && args[0] == "--read-hardware")
+                {
+                    try
+                    {
+                        HardwareDiagnostics.WriteElevatedSnapshot(args[1]);
+                        return 0;
+                    }
+                    catch
+                    {
+                        return 3;
+                    }
+                }
+                if (args.Length == 2 && args[0] == "--watch-oem-events")
+                {
+                    try
+                    {
+                        OemEventProbe.Watch(args[1]);
+                        return 0;
+                    }
+                    catch
+                    {
+                        return 3;
+                    }
+                }
+                if (args.Length == 1 && args[0] == "--show-settings")
+                {
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+                    using (SettingsForm form = new SettingsForm(AppSettings.Load(), SystemIcons.Application))
+                        return form.ShowDialog() == DialogResult.OK ? 0 : 1;
+                }
                 return 2;
             }
 
@@ -69,6 +112,7 @@ namespace HonorMagicBookRemapper
         internal string PrintKeyProgram = "";
         internal string BatteryMode = "Unchanged";
         internal string HapticIntensity = "Unchanged";
+        internal string KeyboardBacklight = "Unchanged";
 
         private readonly string path;
 
@@ -118,6 +162,7 @@ namespace HonorMagicBookRemapper
                     else if (key == "PrintKeyProgram") settings.PrintKeyProgram = value;
                     else if (key == "BatteryMode") settings.BatteryMode = value;
                     else if (key == "HapticIntensity") settings.HapticIntensity = value;
+                    else if (key == "KeyboardBacklight") settings.KeyboardBacklight = value;
                 }
             }
             catch { }
@@ -144,7 +189,8 @@ namespace HonorMagicBookRemapper
                     "NotificationKeyProgram=" + NotificationKeyProgram,
                     "PrintKeyProgram=" + PrintKeyProgram,
                     "BatteryMode=" + BatteryMode,
-                    "HapticIntensity=" + HapticIntensity
+                    "HapticIntensity=" + HapticIntensity,
+                    "KeyboardBacklight=" + KeyboardBacklight
                 });
             }
             catch (Exception exception)
@@ -181,7 +227,13 @@ namespace HonorMagicBookRemapper
         private readonly ComboBox rightEdge;
         private readonly ComboBox batteryMode;
         private readonly ComboBox hapticIntensity;
+        private readonly ComboBox keyboardBacklight;
         private readonly Label deviceControlStatus;
+        private readonly Label diagnosticsStatus;
+        private readonly Button applyBattery;
+        private readonly Button applyHaptic;
+        private readonly Button applyKeyboardBacklight;
+        private readonly Button refreshDiagnostics;
         private readonly Button honorConfigure;
         private readonly Button notificationConfigure;
         private readonly Button printConfigure;
@@ -203,7 +255,7 @@ namespace HonorMagicBookRemapper
             printProgram = settings.PrintKeyProgram;
             Text = "HONOR Remapper Settings";
             Icon = icon;
-            ClientSize = new Size(650, 465);
+            ClientSize = new Size(650, 594);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterScreen;
             MaximizeBox = false;
@@ -244,32 +296,62 @@ namespace HonorMagicBookRemapper
             Controls.Add(deviceHeading);
 
             batteryMode = AddChoiceRow("Battery charge limit", 299, CreateBatteryChoices(), settings.BatteryMode);
-            Button applyBattery = AddApplyButton(299, ApplyBatteryMode);
+            applyBattery = AddApplyButton(299, ApplyBatteryMode);
             applyBattery.Text = "Apply";
 
             hapticIntensity = AddChoiceRow("Touchpad vibration", 334, CreateHapticChoices(), settings.HapticIntensity);
-            Button applyHaptic = AddApplyButton(334, ApplyHapticIntensity);
+            applyHaptic = AddApplyButton(334, ApplyHapticIntensity);
             applyHaptic.Text = "Apply";
 
+            keyboardBacklight = AddChoiceRow("Keyboard backlight", 369,
+                CreateKeyboardBacklightChoices(), settings.KeyboardBacklight);
+            applyKeyboardBacklight = AddApplyButton(369, ApplyKeyboardBacklight);
+            applyKeyboardBacklight.Text = "Apply";
+
+            batteryMode.SelectedIndexChanged += delegate { UpdateDeviceControlButtons(); };
+            hapticIntensity.SelectedIndexChanged += delegate { UpdateDeviceControlButtons(); };
+            keyboardBacklight.SelectedIndexChanged += delegate { UpdateDeviceControlButtons(); };
+            UpdateDeviceControlButtons();
+
             deviceControlStatus = new Label();
-            deviceControlStatus.Text = "Changes are sent only when an Apply button is pressed.";
+            deviceControlStatus.Text = "Reading current hardware state requires administrator approval.";
             deviceControlStatus.AutoEllipsis = true;
-            deviceControlStatus.SetBounds(18, 371, 610, 28);
+            deviceControlStatus.SetBounds(18, 405, 610, 28);
             Controls.Add(deviceControlStatus);
+
+            Label diagnosticsHeading = new Label();
+            diagnosticsHeading.Text = "Hardware diagnostics (read only, refreshed on demand)";
+            diagnosticsHeading.Font = new Font(Font, FontStyle.Bold);
+            diagnosticsHeading.SetBounds(18, 438, 420, 24);
+            Controls.Add(diagnosticsHeading);
+
+            refreshDiagnostics = new Button();
+            refreshDiagnostics.Text = "Refresh";
+            refreshDiagnostics.SetBounds(515, 434, 113, 29);
+            refreshDiagnostics.Click += delegate { BeginHardwareRefresh(); };
+            Controls.Add(refreshDiagnostics);
+
+            diagnosticsStatus = new Label();
+            diagnosticsStatus.Text = "Battery, keyboard backlight, temperatures and fans: not read yet.";
+            diagnosticsStatus.AutoEllipsis = true;
+            diagnosticsStatus.SetBounds(18, 469, 610, 72);
+            Controls.Add(diagnosticsStatus);
 
             Button save = new Button();
             save.Text = "Save";
-            save.SetBounds(454, 416, 82, 30);
+            save.SetBounds(454, 552, 82, 30);
             save.Click += SaveClicked;
             Controls.Add(save);
             AcceptButton = save;
 
             Button cancel = new Button();
             cancel.Text = "Cancel";
-            cancel.SetBounds(546, 416, 82, 30);
+            cancel.SetBounds(546, 552, 82, 30);
             cancel.DialogResult = DialogResult.Cancel;
             Controls.Add(cancel);
             CancelButton = cancel;
+
+            Shown += delegate { BeginHardwareRefresh(); };
         }
 
         private ComboBox AddChoiceRow(string labelText, int y, Choice[] choices, string selectedKey)
@@ -310,7 +392,7 @@ namespace HonorMagicBookRemapper
         private void ApplyBatteryMode(object sender, EventArgs eventArgs)
         {
             string mode = SelectedKey(batteryMode);
-            if (mode == "Unchanged")
+            if (mode == "Unknown")
             {
                 SetDeviceControlStatus("Choose a battery mode first.", true);
                 return;
@@ -319,6 +401,8 @@ namespace HonorMagicBookRemapper
             try
             {
                 SetDeviceControlStatus(BatteryChargeController.ApplyModeWithElevation(mode), false);
+                settings.BatteryMode = mode;
+                settings.Save();
             }
             catch (Exception exception)
             {
@@ -329,7 +413,7 @@ namespace HonorMagicBookRemapper
         private void ApplyHapticIntensity(object sender, EventArgs eventArgs)
         {
             string intensity = SelectedKey(hapticIntensity);
-            if (intensity == "Unchanged")
+            if (intensity == "Unknown")
             {
                 SetDeviceControlStatus("Choose a vibration level first.", true);
                 return;
@@ -338,11 +422,82 @@ namespace HonorMagicBookRemapper
             try
             {
                 SetDeviceControlStatus(TouchpadControl.ApplyHapticIntensity(intensity), false);
+                settings.HapticIntensity = intensity;
+                settings.Save();
             }
             catch (Exception exception)
             {
                 SetDeviceControlStatus("Touchpad vibration failed: " + exception.Message, true);
             }
+        }
+
+        private void ApplyKeyboardBacklight(object sender, EventArgs eventArgs)
+        {
+            string level = SelectedKey(keyboardBacklight);
+            if (level == "Unchanged")
+            {
+                SetDeviceControlStatus("Choose a keyboard backlight level first.", true);
+                return;
+            }
+
+            try
+            {
+                SetDeviceControlStatus(KeyboardBacklightController.ApplyLevelWithElevation(level), false);
+                settings.KeyboardBacklight = level;
+                settings.Save();
+            }
+            catch (Exception exception)
+            {
+                SetDeviceControlStatus("Keyboard backlight failed: " + exception.Message, true);
+            }
+        }
+
+        private void UpdateDeviceControlButtons()
+        {
+            if (applyBattery != null) applyBattery.Enabled = SelectedKey(batteryMode) != "Unknown";
+            if (applyHaptic != null) applyHaptic.Enabled = SelectedKey(hapticIntensity) != "Unknown";
+            if (applyKeyboardBacklight != null)
+                applyKeyboardBacklight.Enabled = SelectedKey(keyboardBacklight) != "Unchanged";
+        }
+
+        private void BeginHardwareRefresh()
+        {
+            if (refreshDiagnostics == null || !refreshDiagnostics.Enabled) return;
+            refreshDiagnostics.Enabled = false;
+            diagnosticsStatus.ForeColor = SystemColors.ControlText;
+            diagnosticsStatus.Text = "Reading HONOR firmware sensors... Approve the Windows UAC prompt.";
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    HardwareSnapshot snapshot = HardwareDiagnostics.ReadWithElevation();
+                    if (IsDisposed) return;
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        refreshDiagnostics.Enabled = true;
+                        ShowHardwareSnapshot(snapshot);
+                    });
+                }
+                catch (Exception exception)
+                {
+                    if (IsDisposed) return;
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        refreshDiagnostics.Enabled = true;
+                        diagnosticsStatus.ForeColor = Color.Firebrick;
+                        diagnosticsStatus.Text = "Hardware read failed: " + exception.Message;
+                    });
+                }
+            });
+        }
+
+        private void ShowHardwareSnapshot(HardwareSnapshot snapshot)
+        {
+            if (snapshot.BatteryMode != "Unknown") SelectChoice(batteryMode, snapshot.BatteryMode);
+            diagnosticsStatus.ForeColor = snapshot.HasUsefulData ? SystemColors.ControlText : Color.Firebrick;
+            diagnosticsStatus.Text = snapshot.ToDisplayText();
+            UpdateDeviceControlButtons();
         }
 
         private void SetDeviceControlStatus(string message, bool error)
@@ -435,8 +590,11 @@ namespace HonorMagicBookRemapper
             settings.HonorKeyProgram = honorProgram;
             settings.NotificationKeyProgram = notificationProgram;
             settings.PrintKeyProgram = printProgram;
-            settings.BatteryMode = SelectedKey(batteryMode);
-            settings.HapticIntensity = SelectedKey(hapticIntensity);
+            if (SelectedKey(batteryMode) != "Unknown")
+                settings.BatteryMode = SelectedKey(batteryMode);
+            if (SelectedKey(hapticIntensity) != "Unknown")
+                settings.HapticIntensity = SelectedKey(hapticIntensity);
+            settings.KeyboardBacklight = SelectedKey(keyboardBacklight);
             settings.Save();
             DialogResult = DialogResult.OK;
             Close();
@@ -475,7 +633,7 @@ namespace HonorMagicBookRemapper
         {
             return new[]
             {
-                new Choice("Unchanged", "Do not change the current firmware setting"),
+                new Choice("Unknown", "Reading current firmware setting..."),
                 new Choice("Home", "Home: charge between 40% and 70%"),
                 new Choice("Office", "Office: charge between 70% and 90%"),
                 new Choice("Travel", "Travel: charge between 95% and 100%"),
@@ -487,10 +645,21 @@ namespace HonorMagicBookRemapper
         {
             return new[]
             {
-                new Choice("Unchanged", "Do not change the current vibration level"),
+                new Choice("Unknown", "Current level unavailable"),
                 new Choice("Low", "Low vibration"),
                 new Choice("Middle", "Medium vibration"),
                 new Choice("High", "High vibration")
+            };
+        }
+
+        private static Choice[] CreateKeyboardBacklightChoices()
+        {
+            return new[]
+            {
+                new Choice("Unchanged", "Not managed at application startup"),
+                new Choice("Off", "Off"),
+                new Choice("Low", "Low backlight"),
+                new Choice("High", "High backlight")
             };
         }
     }
@@ -826,10 +995,467 @@ namespace HonorMagicBookRemapper
         }
     }
 
-    internal static class BatteryChargeController
+    internal sealed class OemWmiCommandException : InvalidOperationException
+    {
+        internal readonly int ErrorCode;
+
+        internal OemWmiCommandException(int errorCode)
+            : base("HONOR firmware rejected the command (code " +
+                errorCode.ToString(CultureInfo.InvariantCulture) + ").")
+        {
+            ErrorCode = errorCode;
+        }
+    }
+
+    internal static class OemEventProbe
+    {
+        internal static void Watch(string path)
+        {
+            if (!IsAllowedOutputPath(path)) throw new InvalidOperationException("Invalid event output path.");
+            List<string> events = new List<string>();
+            object gate = new object();
+            ManagementScope scope = new ManagementScope(@"\\.\root\wmi");
+            scope.Connect();
+            using (ManagementEventWatcher watcher = new ManagementEventWatcher(
+                scope, new WqlEventQuery("SELECT * FROM OemWMIEvent")))
+            {
+                watcher.EventArrived += delegate(object sender, EventArrivedEventArgs eventArgs)
+                {
+                    object value = eventArgs.NewEvent.Properties["Force"].Value;
+                    if (value == null) return;
+                    uint force = Convert.ToUInt32(value, CultureInfo.InvariantCulture) & 0xFFFF;
+                    lock (gate)
+                    {
+                        events.Add(DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture) +
+                            " 0x" + force.ToString("X", CultureInfo.InvariantCulture));
+                    }
+                };
+                watcher.Start();
+                Thread.Sleep(30000);
+                watcher.Stop();
+            }
+            lock (gate) File.WriteAllLines(path, events.ToArray());
+        }
+
+        private static bool IsAllowedOutputPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            string full = Path.GetFullPath(path);
+            string directory = Path.GetDirectoryName(full);
+            string temp = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar);
+            string name = Path.GetFileName(full);
+            return string.Equals(directory, temp, StringComparison.OrdinalIgnoreCase) &&
+                name.StartsWith("HonorMagicBookRemapper-", StringComparison.Ordinal) &&
+                name.EndsWith(".events", StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    internal static class OemWmiController
     {
         private const string TargetInstance = @"ACPI\PNP0C14\HWMI_0";
 
+        internal static byte[] Call(ulong command)
+        {
+            VerifySupportedModel();
+            byte[] input = new byte[64];
+            byte[] commandBytes = BitConverter.GetBytes(command);
+            Array.Copy(commandBytes, input, commandBytes.Length);
+
+            ManagementScope scope = new ManagementScope(@"\\.\root\wmi");
+            scope.Connect();
+            bool found = false;
+            using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
+                scope, new ObjectQuery("SELECT * FROM OemWMIMethod")))
+            using (ManagementObjectCollection objects = searcher.Get())
+            {
+                foreach (ManagementObject target in objects)
+                {
+                    using (target)
+                    {
+                        string instanceName = Convert.ToString(target["InstanceName"], CultureInfo.InvariantCulture);
+                        if (!string.Equals(instanceName, TargetInstance, StringComparison.OrdinalIgnoreCase)) continue;
+                        found = true;
+                        using (ManagementBaseObject parameters = target.GetMethodParameters("OemWMIfun"))
+                        {
+                            parameters["u8Input"] = input;
+                            using (ManagementBaseObject result = target.InvokeMethod("OemWMIfun", parameters, null))
+                            {
+                                byte[] output = result == null ? null : result["u8Output"] as byte[];
+                                if (output == null || output.Length == 0)
+                                    throw new InvalidOperationException("HONOR firmware returned no response.");
+                                if (output[0] != 0) throw new OemWmiCommandException(output[0]);
+                                return output;
+                            }
+                        }
+                    }
+                }
+            }
+            if (!found) throw new InvalidOperationException("HONOR OemWMIMethod instance was not found.");
+            throw new InvalidOperationException("HONOR firmware command did not complete.");
+        }
+
+        private static void VerifySupportedModel()
+        {
+            ManagementScope scope = new ManagementScope(@"\\.\root\cimv2");
+            scope.Connect();
+            using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(scope,
+                new ObjectQuery("SELECT Manufacturer, Model, SystemSKUNumber FROM Win32_ComputerSystem")))
+            using (ManagementObjectCollection objects = searcher.Get())
+            {
+                foreach (ManagementObject item in objects)
+                {
+                    using (item)
+                    {
+                        string manufacturer = Convert.ToString(item["Manufacturer"], CultureInfo.InvariantCulture);
+                        string model = Convert.ToString(item["Model"], CultureInfo.InvariantCulture);
+                        string sku = Convert.ToString(item["SystemSKUNumber"], CultureInfo.InvariantCulture);
+                        if (string.Equals(manufacturer, "HONOR", StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(model, "MRB-XXX", StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(sku, "C233", StringComparison.OrdinalIgnoreCase)) return;
+                        throw new InvalidOperationException("Unsupported computer: expected HONOR MRB-XXX / C233.");
+                    }
+                }
+            }
+            throw new InvalidOperationException("Could not identify this computer model.");
+        }
+
+        internal static bool IsAccessDenied(Exception exception)
+        {
+            for (Exception current = exception; current != null; current = current.InnerException)
+            {
+                ManagementException management = current as ManagementException;
+                if (management != null && management.ErrorCode == ManagementStatus.AccessDenied) return true;
+                if (current is UnauthorizedAccessException) return true;
+                COMException com = current as COMException;
+                if (com != null && com.ErrorCode == unchecked((int)0x80041003)) return true;
+            }
+            return false;
+        }
+    }
+
+    internal sealed class HardwareSnapshot
+    {
+        internal string BatteryMode = "Unknown";
+        internal int? ChargeStart;
+        internal int? ChargeEnd;
+        internal string KeyboardBacklight = "Unknown";
+        internal int? CpuTemperature;
+        internal int? BatteryTemperature;
+        internal int? Fan1Rpm;
+        internal int? Fan2Rpm;
+        internal string Errors = "";
+
+        internal bool HasUsefulData
+        {
+            get
+            {
+                return ChargeStart.HasValue || CpuTemperature.HasValue || BatteryTemperature.HasValue ||
+                    Fan1Rpm.HasValue || Fan2Rpm.HasValue || KeyboardBacklight != "Unknown";
+            }
+        }
+
+        internal string ToDisplayText()
+        {
+            string battery = ChargeStart.HasValue && ChargeEnd.HasValue
+                ? ChargeStart.Value.ToString(CultureInfo.InvariantCulture) + "-" +
+                    ChargeEnd.Value.ToString(CultureInfo.InvariantCulture) + "%"
+                : "unavailable";
+            string temperatures = "CPU " + FormatTemperature(CpuTemperature) +
+                "; battery " + FormatTemperature(BatteryTemperature);
+            string fans = "fan 1 " + FormatRpm(Fan1Rpm) + "; fan 2 " + FormatRpm(Fan2Rpm);
+            string text = "Battery: " + battery + "; keyboard: " + KeyboardBacklight + Environment.NewLine +
+                "Temperatures: " + temperatures + Environment.NewLine + "Fans: " + fans + Environment.NewLine +
+                "Performance mode: supported by the C233 OEM package; control requires its EC driver.";
+            if (!string.IsNullOrEmpty(Errors)) text += "  (Some reads were unavailable.)";
+            return text;
+        }
+
+        private static string FormatTemperature(int? value)
+        {
+            return value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) + " °C" : "?";
+        }
+
+        private static string FormatRpm(int? value)
+        {
+            return value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) + " RPM" : "?";
+        }
+
+        internal void Save(string path)
+        {
+            File.WriteAllLines(path, new[]
+            {
+                "BatteryMode=" + BatteryMode,
+                "ChargeStart=" + NullableText(ChargeStart),
+                "ChargeEnd=" + NullableText(ChargeEnd),
+                "KeyboardBacklight=" + KeyboardBacklight,
+                "CpuTemperature=" + NullableText(CpuTemperature),
+                "BatteryTemperature=" + NullableText(BatteryTemperature),
+                "Fan1Rpm=" + NullableText(Fan1Rpm),
+                "Fan2Rpm=" + NullableText(Fan2Rpm),
+                "Errors=" + (Errors ?? "").Replace('\r', ' ').Replace('\n', ' ')
+            });
+        }
+
+        internal static HardwareSnapshot Load(string path)
+        {
+            HardwareSnapshot snapshot = new HardwareSnapshot();
+            foreach (string line in File.ReadAllLines(path))
+            {
+                int separator = line.IndexOf('=');
+                if (separator < 0) continue;
+                string key = line.Substring(0, separator);
+                string value = line.Substring(separator + 1);
+                int parsed;
+                if (key == "BatteryMode") snapshot.BatteryMode = value;
+                else if (key == "ChargeStart" && int.TryParse(value, out parsed)) snapshot.ChargeStart = parsed;
+                else if (key == "ChargeEnd" && int.TryParse(value, out parsed)) snapshot.ChargeEnd = parsed;
+                else if (key == "KeyboardBacklight") snapshot.KeyboardBacklight = value;
+                else if (key == "CpuTemperature" && int.TryParse(value, out parsed)) snapshot.CpuTemperature = parsed;
+                else if (key == "BatteryTemperature" && int.TryParse(value, out parsed)) snapshot.BatteryTemperature = parsed;
+                else if (key == "Fan1Rpm" && int.TryParse(value, out parsed)) snapshot.Fan1Rpm = parsed;
+                else if (key == "Fan2Rpm" && int.TryParse(value, out parsed)) snapshot.Fan2Rpm = parsed;
+                else if (key == "Errors") snapshot.Errors = value;
+            }
+            return snapshot;
+        }
+
+        private static string NullableText(int? value)
+        {
+            return value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) : "";
+        }
+    }
+
+    internal static class HardwareDiagnostics
+    {
+        internal static HardwareSnapshot ReadWithElevation()
+        {
+            try
+            {
+                return Read();
+            }
+            catch (Exception exception)
+            {
+                if (!OemWmiController.IsAccessDenied(exception)) throw;
+            }
+
+            string path = Path.Combine(Path.GetTempPath(), "HonorMagicBookRemapper-" +
+                Guid.NewGuid().ToString("N") + ".diag");
+            try
+            {
+                ProcessStartInfo startInfo = new ProcessStartInfo();
+                startInfo.FileName = Application.ExecutablePath;
+                startInfo.Arguments = "--read-hardware \"" + path + "\"";
+                startInfo.UseShellExecute = true;
+                startInfo.Verb = "runas";
+                using (Process process = Process.Start(startInfo))
+                {
+                    if (process == null) throw new InvalidOperationException("Could not start elevated diagnostics.");
+                    process.WaitForExit();
+                    if (process.ExitCode != 0)
+                        throw new InvalidOperationException("Elevated diagnostics failed (exit code " +
+                            process.ExitCode.ToString(CultureInfo.InvariantCulture) + ").");
+                }
+                if (!File.Exists(path)) throw new InvalidOperationException("Diagnostics returned no result file.");
+                return HardwareSnapshot.Load(path);
+            }
+            catch (Win32Exception exception)
+            {
+                if (exception.NativeErrorCode == 1223)
+                    throw new InvalidOperationException("Administrator approval was cancelled.");
+                throw;
+            }
+            finally
+            {
+                try { if (File.Exists(path)) File.Delete(path); } catch { }
+            }
+        }
+
+        internal static void WriteElevatedSnapshot(string path)
+        {
+            if (!IsAllowedOutputPath(path))
+                throw new InvalidOperationException("Invalid diagnostics output path.");
+            Read().Save(path);
+        }
+
+        private static bool IsAllowedOutputPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            string full = Path.GetFullPath(path);
+            string directory = Path.GetDirectoryName(full);
+            string temp = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar);
+            string name = Path.GetFileName(full);
+            if (!string.Equals(directory, temp, StringComparison.OrdinalIgnoreCase) ||
+                !name.StartsWith("HonorMagicBookRemapper-", StringComparison.Ordinal) ||
+                !name.EndsWith(".diag", StringComparison.OrdinalIgnoreCase)) return false;
+            string token = name.Substring("HonorMagicBookRemapper-".Length,
+                name.Length - "HonorMagicBookRemapper-".Length - ".diag".Length);
+            Guid parsed;
+            return Guid.TryParseExact(token, "N", out parsed);
+        }
+
+        private static HardwareSnapshot Read()
+        {
+            HardwareSnapshot snapshot = new HardwareSnapshot();
+            List<string> errors = new List<string>();
+            TryReadBattery(snapshot, errors);
+            TryReadKeyboard(snapshot, errors);
+            TryReadFan(snapshot, errors, 0);
+            TryReadFan(snapshot, errors, 1);
+            TryReadTemperature(snapshot, errors, 0x00);
+            TryReadTemperature(snapshot, errors, 0x0E);
+            snapshot.Errors = string.Join("; ", errors.ToArray());
+            return snapshot;
+        }
+
+        private static void TryReadBattery(HardwareSnapshot snapshot, List<string> errors)
+        {
+            try
+            {
+                byte[] output = OemWmiController.Call(0x00001103UL);
+                if (output.Length < 3) throw new InvalidOperationException("short response");
+                snapshot.ChargeStart = output[1];
+                snapshot.ChargeEnd = output[2];
+                if (output[1] == 40 && output[2] == 70) snapshot.BatteryMode = "Home";
+                else if (output[1] == 70 && output[2] == 90) snapshot.BatteryMode = "Office";
+                else if (output[1] == 95 && output[2] == 100) snapshot.BatteryMode = "Travel";
+                else if (output[1] == 0 && output[2] == 100) snapshot.BatteryMode = "Disabled";
+            }
+            catch (Exception exception)
+            {
+                if (OemWmiController.IsAccessDenied(exception)) throw;
+                errors.Add("battery: " + exception.Message);
+            }
+        }
+
+        private static void TryReadKeyboard(HardwareSnapshot snapshot, List<string> errors)
+        {
+            try
+            {
+                byte[] output = OemWmiController.Call(0x00001306UL);
+                if (output.Length < 2) throw new InvalidOperationException("short response");
+                if (output[1] == 0x02) snapshot.KeyboardBacklight = "Off";
+                else if (output[1] == 0x03) snapshot.KeyboardBacklight = "Low";
+                else if (output[1] == 0x04) snapshot.KeyboardBacklight = "High";
+                else snapshot.KeyboardBacklight = "Mode 0x" + output[1].ToString("X2", CultureInfo.InvariantCulture);
+            }
+            catch (Exception exception)
+            {
+                if (OemWmiController.IsAccessDenied(exception)) throw;
+                errors.Add("keyboard: " + exception.Message);
+            }
+        }
+
+        private static void TryReadFan(HardwareSnapshot snapshot, List<string> errors, byte index)
+        {
+            try
+            {
+                byte[] output = OemWmiController.Call(0x00000802UL | ((ulong)index << 16));
+                if (output.Length < 3) throw new InvalidOperationException("short response");
+                int rpm = output[1] | (output[2] << 8);
+                if (index == 0) snapshot.Fan1Rpm = rpm;
+                else snapshot.Fan2Rpm = rpm;
+            }
+            catch (Exception exception)
+            {
+                if (OemWmiController.IsAccessDenied(exception)) throw;
+                errors.Add("fan " + (index + 1) + ": " + exception.Message);
+            }
+        }
+
+        private static void TryReadTemperature(HardwareSnapshot snapshot, List<string> errors, byte zone)
+        {
+            try
+            {
+                byte[] output = OemWmiController.Call(0x00000202UL | ((ulong)zone << 16));
+                if (output.Length < 3) throw new InvalidOperationException("short response");
+                if (zone == 0) snapshot.CpuTemperature = output[2];
+                else snapshot.BatteryTemperature = output[2];
+            }
+            catch (Exception exception)
+            {
+                if (OemWmiController.IsAccessDenied(exception)) throw;
+                errors.Add("temperature 0x" + zone.ToString("X2", CultureInfo.InvariantCulture) +
+                    ": " + exception.Message);
+            }
+        }
+    }
+
+    internal static class KeyboardBacklightController
+    {
+        internal static string ApplyLevelWithElevation(string level)
+        {
+            try
+            {
+                ApplyLevel(level);
+                return DescribeLevel(level);
+            }
+            catch (Exception exception)
+            {
+                if (!OemWmiController.IsAccessDenied(exception)) throw;
+            }
+
+            ProcessStartInfo startInfo = new ProcessStartInfo();
+            startInfo.FileName = Application.ExecutablePath;
+            startInfo.Arguments = "--apply-keyboard-backlight " + level;
+            startInfo.UseShellExecute = true;
+            startInfo.Verb = "runas";
+            try
+            {
+                using (Process process = Process.Start(startInfo))
+                {
+                    if (process == null) throw new InvalidOperationException("Could not start the elevated keyboard command.");
+                    process.WaitForExit();
+                    if (process.ExitCode != 0)
+                        throw new InvalidOperationException("Elevated keyboard command failed (exit code " +
+                            process.ExitCode.ToString(CultureInfo.InvariantCulture) + ").");
+                }
+            }
+            catch (Win32Exception exception)
+            {
+                if (exception.NativeErrorCode == 1223)
+                    throw new InvalidOperationException("Administrator approval was cancelled.");
+                throw;
+            }
+            return DescribeLevel(level);
+        }
+
+        internal static void ApplyLevel(string level)
+        {
+            byte mode;
+            int brightness;
+            if (level == "Off") { mode = 0x02; brightness = 0; }
+            else if (level == "Low") { mode = 0x03; brightness = 50; }
+            else if (level == "High") { mode = 0x04; brightness = 100; }
+            else throw new ArgumentException("Unknown keyboard backlight level.", "level");
+
+            try
+            {
+                OemWmiController.Call(0x00001406UL | ((ulong)mode << 16));
+            }
+            catch (OemWmiCommandException exception)
+            {
+                if (exception.ErrorCode != 1) throw;
+                OemWmiController.Call(0x00001406UL | (0x10UL << 16));
+                Thread.Sleep(10);
+                OemWmiController.Call(0x00001506UL | ((ulong)brightness << 16));
+            }
+
+            byte[] state = OemWmiController.Call(0x00001306UL);
+            if (state.Length < 2) throw new InvalidOperationException("Keyboard state verification returned a short response.");
+            if (state[1] != mode && state[1] != 0x10)
+                throw new InvalidOperationException("Keyboard state verification failed (firmware mode 0x" +
+                    state[1].ToString("X2", CultureInfo.InvariantCulture) + ").");
+        }
+
+        private static string DescribeLevel(string level)
+        {
+            return "Keyboard backlight set to " + level.ToLowerInvariant() +
+                "; this saved level will be restored when the application starts.";
+        }
+    }
+
+    internal static class BatteryChargeController
+    {
         internal static string ApplyModeWithElevation(string mode)
         {
             try
@@ -876,44 +1502,11 @@ namespace HonorMagicBookRemapper
             else if (mode == "Disabled") { start = 0; end = 100; }
             else throw new ArgumentException("Unknown battery mode.", "mode");
 
-            // The firmware command is logically 0xEESS1003. OemWMIfun expects the
-            // uint64 command copied into a fixed 64-byte VT_UI1 SAFEARRAY, hence
-            // the little-endian byte order below.
-            byte[] input = new byte[64];
-            input[0] = 0x03;
-            input[1] = 0x10;
-            input[2] = start;
-            input[3] = end;
-
-            ManagementScope scope = new ManagementScope(@"\\.\root\wmi");
-            scope.Connect();
-            bool found = false;
-            using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
-                scope, new ObjectQuery("SELECT * FROM OemWMIMethod")))
-            using (ManagementObjectCollection objects = searcher.Get())
-            {
-                foreach (ManagementObject target in objects)
-                {
-                    using (target)
-                    {
-                        string instanceName = Convert.ToString(target["InstanceName"], CultureInfo.InvariantCulture);
-                        if (!string.Equals(instanceName, TargetInstance, StringComparison.OrdinalIgnoreCase)) continue;
-                        found = true;
-                        using (ManagementBaseObject parameters = target.GetMethodParameters("OemWMIfun"))
-                        {
-                            parameters["u8Input"] = input;
-                            using (ManagementBaseObject result = target.InvokeMethod("OemWMIfun", parameters, null))
-                            {
-                                // The method has no documented return code. A successful WMI
-                                // invocation is the same success criterion used here.
-                            }
-                        }
-                        break;
-                    }
-                }
-            }
-
-            if (!found) throw new InvalidOperationException("HONOR OemWMIMethod instance was not found.");
+            ulong command = 0x00001003UL | ((ulong)start << 16) | ((ulong)end << 24);
+            OemWmiController.Call(command);
+            byte[] state = OemWmiController.Call(0x00001103UL);
+            if (state.Length < 3 || state[1] != start || state[2] != end)
+                throw new InvalidOperationException("Battery threshold verification failed.");
             return DescribeMode(mode);
         }
 
@@ -926,18 +1519,7 @@ namespace HonorMagicBookRemapper
             throw new ArgumentException("Unknown battery mode.", "mode");
         }
 
-        private static bool IsAccessDenied(Exception exception)
-        {
-            for (Exception current = exception; current != null; current = current.InnerException)
-            {
-                ManagementException management = current as ManagementException;
-                if (management != null && management.ErrorCode == ManagementStatus.AccessDenied) return true;
-                if (current is UnauthorizedAccessException) return true;
-                COMException com = current as COMException;
-                if (com != null && com.ErrorCode == unchecked((int)0x80041003)) return true;
-            }
-            return false;
-        }
+        private static bool IsAccessDenied(Exception exception) { return OemWmiController.IsAccessDenied(exception); }
     }
 
     internal static class TouchpadControl
@@ -1315,6 +1897,27 @@ namespace HonorMagicBookRemapper
             touchpad.StateChanged += OnTouchpadState;
             touchpad.Report += OnTouchpadReport;
             touchpad.Start();
+            RestoreKeyboardBacklightAtStartup();
+        }
+
+        private void RestoreKeyboardBacklightAtStartup()
+        {
+            if (settings.KeyboardBacklight == "Unchanged") return;
+            string level = settings.KeyboardBacklight;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    string result = KeyboardBacklightController.ApplyLevelWithElevation(level);
+                    Log("Startup restore: " + result);
+                    PostStatus("Keyboard backlight restored: " + level);
+                }
+                catch (Exception exception)
+                {
+                    Log("Keyboard backlight startup restore failed: " + exception.Message);
+                    PostStatus("Keyboard restore failed");
+                }
+            });
         }
 
         private static ToolStripMenuItem CreateReadOnlyItem(string text)
