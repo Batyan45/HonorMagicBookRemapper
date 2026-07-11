@@ -3,6 +3,8 @@
 A small, portable Windows tray application for remapping the otherwise inaccessible
 special keys and touchpad edge gestures on the HONOR MagicBook Art 14.
 
+![Honor MagicBook Remapper settings window](images/window.png)
+
 The application was developed and tested on:
 
 - HONOR MagicBook Art 14, model `MRB-XXX`, SKU `C233`
